@@ -39,6 +39,10 @@ class Settings:
     # 本地向量检索：embedding 存 SQLite（chunk_embeddings 表），numpy 余弦相似度暴力检索，
     # 不依赖 chromadb 的二进制；embedding 服务不可用时自动降级为关键词 bigram。
     enable_vector: bool = _bool("enable_vector", True)
+    # PostgreSQL + pgvector：优先级高于本地向量检索。格式：
+    # postgresql://postgres:密码@主机:端口/库名（容器示例端口 5433）。留空则回退本地向量检索。
+    pg_dsn: str = os.getenv("pg_dsn", "")
+    pg_vector_dim: int = int(os.getenv("pg_vector_dim", "1024"))
     host: str = os.getenv("host", "0.0.0.0")
     port: int = int(os.getenv("port", "8001"))
 

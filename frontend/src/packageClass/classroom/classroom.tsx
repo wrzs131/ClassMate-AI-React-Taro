@@ -3,7 +3,7 @@ import { View, Text, Textarea } from "@tarojs/components";
 import { useDidHide, useDidShow } from "@tarojs/taro";
 import Taro from "@tarojs/taro";
 import { Tag, CollapseItem, LoadMore, LazyImage } from "../../components/ui";
-import { api, getJoined, readImageBase64, requireLogin, setJoined } from "../../utils/api";
+import { api, getJoined, getUser, readImageBase64, requireLogin, setJoined } from "../../utils/api";
 
 export default function Classroom() {
   const [state, setState] = useState<any>(null);
@@ -15,6 +15,8 @@ export default function Classroom() {
   const [pickedImage, setPickedImage] = useState("");
   const [askResult, setAskResult] = useState<any>(null);
   const timer = useRef<any>(null);
+  // 提问超时后转「后台等待」：轮询到自己的 assistant_answer 事件再自动补回提示区
+  const pendingAsk = useRef<{ minSeq: number } | null>(null);
 
   const slide = state?.current_slide || null;
   const script = slide?.script || {};
@@ -58,6 +60,7 @@ export default function Classroom() {
         setJoined(item);
         setJoinedState(item);
       }
+      checkPendingAnswer(data);
     } catch (err: any) {
       const message = err?.message || "课堂信息加载失败";
       setError(message);
@@ -98,6 +101,26 @@ export default function Classroom() {
     }
   }
 
+  /** 轮询中检查：上次超时的提问是否已被后端完成（自己的 assistant_answer 事件）。 */
+  function checkPendingAnswer(data: any) {
+    const pending = pendingAsk.current;
+    if (!pending || !data) return;
+    const meId = joined?.student_id || String(getUser()?.id || "");
+    const mine = (data.events || []).filter(
+      (e: any) => e.type === "assistant_answer" && e.payload?.student_id === meId && e.seq > pending.minSeq
+    );
+    if (mine.length) {
+      const ev = mine[mine.length - 1];
+      setAskResult({
+        hint_level: ev.payload.hint_level ?? 0,
+        reply: ev.payload.reply,
+        citations: ev.payload.citations || [],
+      });
+      pendingAsk.current = null;
+      Taro.showToast({ title: "助教的回答已同步", icon: "none" });
+    }
+  }
+
   async function ask() {
     if (!joined?.id) return;
     if (!question.trim() && !pickedImage) {
@@ -105,6 +128,8 @@ export default function Classroom() {
       return;
     }
     setAsking(true);
+    // 记录提问前最新事件 seq：超时后据此在轮询里识别自己的回答
+    const minSeq = Number((state?.events || []).slice(-1)[0]?.seq || 0);
     try {
       let base64 = "";
       if (pickedImage) {
@@ -120,7 +145,14 @@ export default function Classroom() {
       setPickedImage("");
       load();
     } catch (err: any) {
-      Taro.showModal({ title: "提问失败", content: err?.message || "请稍后重试", showCancel: false });
+      const msg = String(err?.message || "");
+      if (msg.includes("timeout") || msg.includes("超时")) {
+        // 后端其实还在继续算，提示区先不动，轮询到结果后自动补回
+        pendingAsk.current = { minSeq };
+        Taro.showToast({ title: "助教还在思考，回答稍后自动同步", icon: "none", duration: 3000 });
+      } else {
+        Taro.showModal({ title: "提问失败", content: msg || "请稍后重试", showCancel: false });
+      }
     } finally {
       setAsking(false);
     }
